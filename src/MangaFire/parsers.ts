@@ -13,6 +13,7 @@ import {
   ADULT_GENRES,
   DOMAIN,
   MATURE_GENRES,
+  NO_POSTER_URL,
   STATUS_MAP,
   type ApiList,
   type ChapterItem,
@@ -122,5 +123,6 @@ export function parseChapterPages(body: string): string[] {
 }
 
 function getPosterUrl(item: TitleItem): string {
-  return item.poster?.large ?? item.poster?.medium ?? item.poster?.small ?? "";
+  // Paperback rejects the whole list when an image URL is empty
+  return item.poster?.large || item.poster?.medium || item.poster?.small || NO_POSTER_URL;
 }

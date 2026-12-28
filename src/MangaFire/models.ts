@@ -5,6 +5,7 @@
 import type { Chapter, SortingOption, Tag } from "@paperback/types";
 
 export const DOMAIN = "https://mangafire.to";
+export const NO_POSTER_URL = "https://placehold.co/300x420/14161c/6b7080/png/?text=No+Poster";
 export const CHAPTER_PAGE_LIMIT = 200;
 
 // Chapter images come from `{prefix}.mfcdn{1,2,3}.xyz`. All prefixes serve byte-identical content
