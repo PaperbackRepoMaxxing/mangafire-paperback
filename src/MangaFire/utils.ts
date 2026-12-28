@@ -23,7 +23,7 @@ let cachedHomeHtml: string | null = null;
  * `axios.getUri(config)` (minus `vrf`) and everything that isn't ours is blocked.
  */
 export async function fetchApi(...requests: ApiRequest[]): Promise<string[]> {
-  const pageUrl = `${DOMAIN}/home`;
+  const pageUrl = `${DOMAIN}/`;
   if (!cachedHomeHtml) {
     const body = await makeRequest({ url: pageUrl, method: "GET" });
     // The page is loaded from a string, so protocol-relative URLs need a protocol
