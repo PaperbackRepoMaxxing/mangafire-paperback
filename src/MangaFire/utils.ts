@@ -5,6 +5,7 @@
 import { DOMAIN, type ApiRequest } from "./models";
 import { cookieStorageInterceptor, makeRequest, rateLimiter } from "./network";
 
+const PAGE_URL = `${DOMAIN}/`;
 const REQUEST_TIMEOUT_MS = 30000;
 const MAX_CONCURRENT_REQUESTS = 4;
 
@@ -23,20 +24,42 @@ let cachedHomeHtml: string | null = null;
  * `axios.getUri(config)` (minus `vrf`) and everything that isn't ours is blocked.
  */
 export async function fetchApi(...requests: ApiRequest[]): Promise<string[]> {
-  const pageUrl = `${DOMAIN}/`;
-  if (!cachedHomeHtml) {
-    const body = await makeRequest({ url: pageUrl, method: "GET" });
-    // The page is loaded from a string, so protocol-relative URLs need a protocol
-    cachedHomeHtml = body.replace(/(["'])\/\/([a-zA-Z0-9.-]+)/g, "$1https://$2");
-  }
-  const html = cachedHomeHtml;
-
   const bodies: string[] = [];
   const chunkSize = rateLimiter.options.numberOfRequests;
   for (let offset = 0; offset < requests.length; offset += chunkSize) {
     const chunk = requests.slice(offset, offset + chunkSize);
 
-    const hookSource = `
+    let results = await runInPage(chunk);
+    // The website rejects pages loaded before its latest update, so a fresh one is needed
+    if (results.some((entry) => entry && "status" in entry && entry.status === 403)) {
+      cachedHomeHtml = null;
+      results = await runInPage(chunk);
+    }
+
+    for (const [index, request] of chunk.entries()) {
+      const entry = results[index];
+      if (!entry) throw new Error(`MangaFire API request timed out for ${request.path}`);
+      if (!("body" in entry)) {
+        throw new Error(
+          `MangaFire API error: ${entry.message}${entry.status ? ` (HTTP ${entry.status})` : ""}`,
+        );
+      }
+      bodies.push(entry.body);
+    }
+  }
+
+  return bodies;
+}
+
+async function runInPage(chunk: ApiRequest[]): Promise<(ApiResult | null | undefined)[]> {
+  if (!cachedHomeHtml) {
+    const body = await makeRequest({ url: PAGE_URL, method: "GET" });
+    // The page is loaded from a string, so protocol-relative URLs need a protocol
+    cachedHomeHtml = body.replace(/(["'])\/\/([a-zA-Z0-9.-]+)/g, "$1https://$2");
+  }
+  const html = cachedHomeHtml;
+
+  const hookSource = `
       (function () {
         const requests = ${JSON.stringify(chunk.map(({ path, params }) => ({ path, params: params ?? {} })))};
         const ours = new Set();
@@ -134,40 +157,27 @@ export async function fetchApi(...requests: ApiRequest[]): Promise<string[]> {
       })();
     `;
 
-    const scriptTag = `<script>${hookSource}</script>`;
-    const fullHtml = html.includes("<head>")
-      ? html.replace("<head>", `<head>${scriptTag}`)
-      : `${scriptTag}${html}`;
+  const scriptTag = `<script>${hookSource}</script>`;
+  const fullHtml = html.includes("<head>")
+    ? html.replace("<head>", `<head>${scriptTag}`)
+    : `${scriptTag}${html}`;
 
-    // One slot for the page load plus one per API request; a full chunk overshoots the budget by one.
-    for (let i = 0; i <= chunk.length; i++) {
-      await rateLimiter.interceptRequest({ url: pageUrl, method: "GET" });
-    }
-
-    const result = await Application.executeInWebView({
-      source: {
-        html: fullHtml,
-        baseUrl: pageUrl,
-        loadCSS: false,
-        loadImages: false,
-        userAgent: await Application.getDefaultUserAgent(),
-      },
-      inject: "return window.__apiResults;",
-      storage: { cookies: cookieStorageInterceptor.cookiesForUrl(pageUrl) },
-    });
-
-    const results = (result.result ?? []) as (ApiResult | null | undefined)[];
-    for (const [index, request] of chunk.entries()) {
-      const entry = results[index];
-      if (!entry) throw new Error(`MangaFire API request timed out for ${request.path}`);
-      if (!("body" in entry)) {
-        throw new Error(
-          `MangaFire API error: ${entry.message}${entry.status ? ` (HTTP ${entry.status})` : ""}`,
-        );
-      }
-      bodies.push(entry.body);
-    }
+  // One slot for the page load plus one per API request; a full chunk overshoots the budget by one.
+  for (let i = 0; i <= chunk.length; i++) {
+    await rateLimiter.interceptRequest({ url: PAGE_URL, method: "GET" });
   }
 
-  return bodies;
+  const result = await Application.executeInWebView({
+    source: {
+      html: fullHtml,
+      baseUrl: PAGE_URL,
+      loadCSS: false,
+      loadImages: false,
+      userAgent: await Application.getDefaultUserAgent(),
+    },
+    inject: "return window.__apiResults;",
+    storage: { cookies: cookieStorageInterceptor.cookiesForUrl(PAGE_URL) },
+  });
+
+  return (result.result ?? []) as (ApiResult | null | undefined)[];
 }
